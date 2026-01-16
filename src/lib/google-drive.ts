@@ -4,6 +4,16 @@ import { Readable } from 'stream';
 // --- Configuration ---
 const ROOT_ID = process.env.GOOGLE_ROOT_FOLDER_ID || process.env.GOOGLE_SHARED_DRIVE_ID;
 
+// --- Folder Structure Constants ---
+// Main folders at root level
+export const FOLDERS = {
+  UNPROCESSED: 'Unprocessed Files',
+  ALL_FILES: 'All Files',
+} as const;
+
+// Cache for folder IDs to avoid repeated API calls
+const folderIdCache = new Map<string, string>();
+
 const getCredentials = () => {
   try {
     const jsonKey = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
@@ -30,13 +40,28 @@ const auth = new google.auth.GoogleAuth({
 const drive = google.drive({ version: 'v3', auth });
 
 // --- Helper: Find or Create Folder (Recursive for Paths) ---
-// Supports paths like "Invoices/Property Invoices"
+// Supports paths like "All Files/Property Management/Tennessee/Repairs/Invoices"
 async function findOrCreatePath(path: string): Promise<string> {
+  // Check cache first
+  if (folderIdCache.has(path)) {
+    return folderIdCache.get(path)!;
+  }
+  
   const folders = path.split('/').filter(p => p.trim() !== '');
   let parentId = ROOT_ID;
+  let currentPath = '';
 
   for (const folderName of folders) {
-    parentId = await findOrCreateSingleFolder(folderName, parentId);
+    currentPath = currentPath ? `${currentPath}/${folderName}` : folderName;
+    
+    // Check cache for this partial path
+    if (folderIdCache.has(currentPath)) {
+      parentId = folderIdCache.get(currentPath)!;
+    } else {
+      parentId = await findOrCreateSingleFolder(folderName, parentId);
+      // Cache this path
+      folderIdCache.set(currentPath, parentId);
+    }
   }
 
   return parentId!;
@@ -171,16 +196,56 @@ export async function downloadFileFromDrive(fileId: string): Promise<string | nu
   }
 }
 
-// Updated Helper names - clean names, no "Mary -" prefixes
+// --- New Folder Structure Helpers ---
+
+/**
+ * Get the Unprocessed Files folder ID (for new uploads)
+ */
+export async function getUnprocessedFolderId(): Promise<string | null> {
+  try { 
+    return await findOrCreatePath(FOLDERS.UNPROCESSED); 
+  } catch { 
+    return null; 
+  }
+}
+
+/**
+ * Get the All Files folder ID (root for processed files)
+ */
+export async function getAllFilesFolderId(): Promise<string | null> {
+  try { 
+    return await findOrCreatePath(FOLDERS.ALL_FILES); 
+  } catch { 
+    return null; 
+  }
+}
+
+/**
+ * Upload file to Unprocessed Files folder
+ */
+export async function uploadToUnprocessed(file: File): Promise<string | null> {
+  return uploadFileToDrive(file, FOLDERS.UNPROCESSED);
+}
+
+/**
+ * Move file from Unprocessed to its categorized folder in All Files
+ * @param fileId - Google Drive file ID
+ * @param categoryPath - Path like "Property Management/Tennessee/Repairs/Invoices"
+ */
+export async function moveToProcessed(fileId: string, categoryPath: string): Promise<string | null> {
+  const fullPath = `${FOLDERS.ALL_FILES}/${categoryPath}`;
+  return moveFileToFolder(fileId, fullPath);
+}
+
+// Legacy helpers (kept for backward compatibility)
 export async function getInboxFolderId(): Promise<string | null> {
-  try { return await findOrCreatePath('Inbox'); } catch { return null; }
+  return getUnprocessedFolderId();
 }
 
 export async function getFolderByStatus(status: 'pending' | 'processed' | 'rejected'): Promise<string | null> {
-  // Clean folder names without "Mary -" prefix
   const map = {
-    pending: 'Pending Review',
-    processed: 'Processed',
+    pending: FOLDERS.UNPROCESSED,
+    processed: FOLDERS.ALL_FILES,
     rejected: 'Rejected'
   };
   try { return await findOrCreatePath(map[status]); } catch { return null; }

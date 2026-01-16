@@ -8,6 +8,16 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 
+interface SmartCategory {
+  primaryCategory: string;
+  location?: string;
+  subcategory?: string;
+  documentType?: string;
+  displayLabel: string;
+  displayBadge?: string;
+  folderPath: string;
+}
+
 interface DocumentAnalysis {
   summary: string;
   category: string;
@@ -18,6 +28,7 @@ interface DocumentAnalysis {
     date: string;
     description: string;
   };
+  smartCategory?: SmartCategory;
 }
 
 interface PendingDocument {
@@ -245,11 +256,26 @@ function ReviewCard({
   const amount = analysis?.data?.amount || 0;
   const description = analysis?.data?.description || "services";
 
+  // Smart category display - simple labels, no file paths!
+  const smartCategory = analysis?.smartCategory;
+  const displayLabel = smartCategory?.displayLabel || "Document";
+  const displayBadge = smartCategory?.displayBadge;
+  
+  // Icon based on primary category
+  const getCategoryIcon = (category?: string) => {
+    switch (category) {
+      case 'Property Management': return 'home';
+      case 'Cannabis Dispensary': return 'local_florist';
+      case 'Payroll': return 'badge';
+      case 'Utilities': return 'bolt';
+      case 'Legal': return 'gavel';
+      case 'Tax Documents': return 'receipt_long';
+      default: return 'description';
+    }
+  };
+
   // Custom sentence construction for the summary
   const customSummary = `Invoice from ${vendorName} for ${description} and it is being sent to QuickBooks for book keeping.`;
-
-  // Display path for Drive
-  const drivePath = `Drive/Invoices/${analysis?.category || 'General'}`;
 
   return (
     <Card className={`p-5 border-l-4 ${isDuplicate ? 'border-l-red-500 bg-red-50/30' : 'border-l-[#1B5E20]'} shadow-sm hover:shadow-md transition-shadow`}>
@@ -258,7 +284,9 @@ function ReviewCard({
       <div className="flex justify-between items-start mb-4">
         <div className="flex items-center gap-3 w-full min-w-0">
           <div className="h-10 w-10 bg-white rounded-full flex items-center justify-center border shadow-sm shrink-0">
-            <span className="material-symbols-outlined text-slate-600">description</span>
+            <span className="material-symbols-outlined text-slate-600">
+              {getCategoryIcon(smartCategory?.primaryCategory)}
+            </span>
           </div>
           <div className="min-w-0 flex-1">
             {/* Vendor Name: Displays full name, truncates ONLY if it overflows the card width */}
@@ -286,19 +314,28 @@ function ReviewCard({
           </span>
         </div>
 
-        {/* Changed from "Destination" to "Category" as requested, showing path */}
+        {/* Category - Simple display label, NOT file paths */}
         <div className="flex justify-between items-center">
-          <span className="text-slate-500">Category</span>
-          <Badge variant="outline" className="text-xs font-normal max-w-[150px] truncate" title={drivePath}>
-            {drivePath}
+          <span className="text-slate-500">Type</span>
+          <Badge className="bg-[#1B5E20]/10 text-[#1B5E20] border-[#1B5E20]/20 text-xs font-medium">
+            {displayLabel}
           </Badge>
         </div>
+
+        {/* Secondary badge for location/subcategory */}
+        {displayBadge && (
+          <div className="flex justify-between items-center">
+            <span className="text-slate-500">Details</span>
+            <span className="text-xs text-slate-600 font-medium">
+              {displayBadge}
+            </span>
+          </div>
+        )}
 
         <div className="flex justify-between items-center">
           <span className="text-slate-500">Date</span>
           <span className="text-slate-700">{analysis?.data?.date || 'N/A'}</span>
         </div>
-        {/* Confidence score removed */}
       </div>
 
       {/* Custom Sentence Summary */}

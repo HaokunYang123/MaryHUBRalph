@@ -11,6 +11,8 @@ export interface AIAnalysisResult {
     date: string;
     description: string;
   };
+  // New smart category fields
+  smartCategory?: SmartCategory;
 }
 
 // Tier 1 Classification Result
@@ -47,21 +49,80 @@ export interface ExtractedInvoice {
 }
 
 // ============================================================
-// SINGLE SOURCE OF TRUTH: Allowed folder/category names
-// These map to folders inside "Invoices/" in Google Drive
+// SINGLE SOURCE OF TRUTH: Category Structure for File Organization
+// Structure: All Files/{PrimaryCategory}/{Location}/{Subcategory}/{DocType}
 // ============================================================
-export const ALLOWED_FOLDERS = [
-  "Property Invoices",
-  "Repair Invoices",
-  "Utility Invoices",
-  "Inventory Invoices",
-  "Legal Documents",
-  "Payroll Documents",
+
+// Primary Categories (top-level folders in "All Files")
+export const PRIMARY_CATEGORIES = [
+  "Property Management",
+  "Cannabis Dispensary", 
+  "Payroll",
+  "Utilities",
+  "Legal",
   "Tax Documents",
-  "Administrative"
+  "General"
 ] as const;
 
-export type AllowedFolder = typeof ALLOWED_FOLDERS[number];
+// Locations/Entities for Property Management
+export const PROPERTY_LOCATIONS = [
+  "Tennessee",
+  "Montana", 
+  "Arizona",
+  "Phoenix",
+  "Tucson",
+  "Mesa",
+  "Scottsdale"
+] as const;
+
+// Locations for Cannabis Dispensary
+export const DISPENSARY_LOCATIONS = [
+  "Phoenix Dispensary",
+  "Tucson Dispensary",
+  "Mesa Dispensary"
+] as const;
+
+// Subcategories for Property Management
+export const PROPERTY_SUBCATEGORIES = [
+  "Repairs",
+  "Maintenance",
+  "Tenant Payments",
+  "Insurance",
+  "Taxes"
+] as const;
+
+// Subcategories for Cannabis Dispensary
+export const DISPENSARY_SUBCATEGORIES = [
+  "Inventory",
+  "Suppliers",
+  "Compliance",
+  "Equipment",
+  "Security"
+] as const;
+
+// Document Types (final level)
+export const DOCUMENT_TYPES = [
+  "Invoices",
+  "Receipts",
+  "Contracts",
+  "Statements",
+  "Reports"
+] as const;
+
+export type PrimaryCategory = typeof PRIMARY_CATEGORIES[number];
+export type PropertyLocation = typeof PROPERTY_LOCATIONS[number];
+export type DispensaryLocation = typeof DISPENSARY_LOCATIONS[number];
+
+// Smart categorization result from AI
+export interface SmartCategory {
+  primaryCategory: PrimaryCategory;
+  location?: string;          // Tennessee, Phoenix Dispensary, etc.
+  subcategory?: string;       // Repairs, Inventory, etc.
+  documentType?: string;      // Invoices, Receipts, etc.
+  displayLabel: string;       // Simple label like "Property Invoice"
+  displayBadge?: string;      // Secondary badge like "Tennessee • Repairs"
+  folderPath: string;         // Full path for Google Drive
+}
 
 // --- GEMINI VISION: Convert Buffer to Base64 for the API ---
 function fileToPart(buffer: Buffer, mimeType: string) {
@@ -75,6 +136,86 @@ function fileToPart(buffer: Buffer, mimeType: string) {
 
 // Alias for backward compatibility
 const fileToGenerativePart = fileToPart;
+
+/**
+ * SMART CATEGORIZATION: Determines the full folder path for a document
+ * Uses Gemini to analyze and categorize into our folder structure
+ */
+export async function smartCategorize(buffer: Buffer, mimeType: string): Promise<SmartCategory> {
+  const prompt = `Analyze this document and categorize it for filing.
+
+YOU MUST RETURN EXACTLY THIS JSON STRUCTURE:
+
+{
+  "primaryCategory": "one of: Property Management, Cannabis Dispensary, Payroll, Utilities, Legal, Tax Documents, General",
+  "location": "location/entity name if applicable (e.g., Tennessee, Phoenix, Mesa Dispensary) or null",
+  "subcategory": "subcategory if applicable (e.g., Repairs, Maintenance, Inventory, Suppliers) or null",
+  "documentType": "one of: Invoices, Receipts, Contracts, Statements, Reports",
+  "displayLabel": "simple 2-3 word label like 'Property Invoice' or 'Dispensary Receipt'",
+  "displayBadge": "secondary info like 'Tennessee • Repairs' or null if not applicable"
+}
+
+CATEGORIZATION RULES:
+
+1. PRIMARY CATEGORY:
+   - "Property Management": Rental properties, real estate, tenant-related
+   - "Cannabis Dispensary": Marijuana business, inventory, cultivation, dispensary operations
+   - "Payroll": Employee wages, benefits, HR documents
+   - "Utilities": Electric, gas, water, internet, phone bills
+   - "Legal": Contracts, agreements, legal notices
+   - "Tax Documents": Tax forms, filings, IRS documents
+   - "General": Everything else that doesn't fit above
+
+2. LOCATION DETECTION:
+   - Look for state names: Tennessee, Montana, Arizona
+   - Look for city names: Phoenix, Tucson, Mesa, Scottsdale
+   - For dispensary docs, append "Dispensary" (e.g., "Phoenix Dispensary")
+   - If no location detected, set to null
+
+3. SUBCATEGORY:
+   For Property Management: Repairs, Maintenance, Tenant Payments, Insurance, Taxes
+   For Cannabis Dispensary: Inventory, Suppliers, Compliance, Equipment, Security
+   
+4. DISPLAY LABEL (keep it simple!):
+   Examples: "Property Invoice", "Utility Bill", "Dispensary Receipt", "Payroll Document", "Tax Form"
+
+5. DISPLAY BADGE (optional secondary info):
+   Examples: "Tennessee • Repairs", "Phoenix Dispensary", "Monthly Statement"
+   Set to null if primary category is enough context
+
+Return ONLY raw JSON, no markdown.`;
+
+  try {
+    const result = await classifierModel.generateContent([prompt, fileToPart(buffer, mimeType)]);
+    const response = result.response.text();
+    const cleaned = response.replace(/```json/g, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleaned);
+    
+    // Build the folder path
+    const pathParts = ['All Files', parsed.primaryCategory];
+    if (parsed.location) pathParts.push(parsed.location);
+    if (parsed.subcategory) pathParts.push(parsed.subcategory);
+    if (parsed.documentType) pathParts.push(parsed.documentType);
+    
+    return {
+      primaryCategory: parsed.primaryCategory || 'General',
+      location: parsed.location || undefined,
+      subcategory: parsed.subcategory || undefined,
+      documentType: parsed.documentType || 'Invoices',
+      displayLabel: parsed.displayLabel || 'Document',
+      displayBadge: parsed.displayBadge || undefined,
+      folderPath: pathParts.join('/')
+    };
+  } catch (error) {
+    console.error("Smart Categorization Failed:", error);
+    return {
+      primaryCategory: 'General',
+      documentType: 'Invoices',
+      displayLabel: 'Document',
+      folderPath: 'All Files/General/Invoices'
+    };
+  }
+}
 
 /**
  * TIER 1: Cheap Classification ($0.00001 per file)
@@ -240,7 +381,15 @@ export async function analyzeAndCategorize(
 
     const response = result.response.text();
     const cleaned = response.replace(/```json/g, '').replace(/```/g, '').trim();
-    return JSON.parse(cleaned);
+    const baseResult = JSON.parse(cleaned);
+    
+    // Run smart categorization for folder path and display labels
+    const smartCategory = await smartCategorize(fileBuffer, mimeType);
+    
+    return {
+      ...baseResult,
+      smartCategory
+    };
   } catch (e) {
     console.error("AI Analysis Failed", e);
     return {
@@ -248,7 +397,12 @@ export async function analyzeAndCategorize(
       summary: "Analysis Failed",
       filingCategory: "Uncategorized",
       confidence: 0,
-      data: { vendorName: "", amount: 0, date: "", description: "" }
+      data: { vendorName: "", amount: 0, date: "", description: "" },
+      smartCategory: {
+        primaryCategory: 'General' as PrimaryCategory,
+        displayLabel: 'Document',
+        folderPath: 'All Files/General'
+      }
     };
   }
 }

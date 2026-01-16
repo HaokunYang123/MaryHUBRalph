@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { analyzeUploadedFile } from '@/lib/ai/secretary';
-import { uploadFileToDrive } from '@/lib/google-drive';
+import { uploadFileToDrive, FOLDERS } from '@/lib/google-drive';
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,8 +13,8 @@ export async function POST(req: NextRequest) {
 
     console.log(`📥 Receiving file: ${file.name} (${file.type})`);
 
-    // 1. Upload to Google Drive
-    const driveId = await uploadFileToDrive(file, "Mary - Inbox");
+    // 1. Upload to "Unprocessed Files" folder in Google Drive
+    const driveId = await uploadFileToDrive(file, FOLDERS.UNPROCESSED);
 
     if (!driveId) {
       throw new Error("Drive upload failed");
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     // 2. Get file buffer for Gemini Vision analysis
     const buffer = Buffer.from(await file.arrayBuffer());
 
-    // 3. Trigger AI Analysis with Gemini Vision
+    // 3. Trigger AI Analysis with Gemini Vision + Smart Categorization
     // Sends the raw file directly to Gemini - works on scanned PDFs!
     const result = await analyzeUploadedFile(driveId, buffer, file.type, 'web');
 

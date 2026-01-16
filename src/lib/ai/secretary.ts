@@ -1,8 +1,9 @@
 // The "Secretary" - Business logic for Trust but Verify workflow
 // Supabase-only persistence (no local fallback)
+// Updated for new folder structure: Unprocessed Files → All Files/{categories}
 
-import { analyzeAndCategorize, runTier1, runTier2, AIAnalysisResult, Tier1Result, Tier2Result } from '@/lib/invoice-extractor';
-import { moveFileToFolder, getFolderByStatus } from '@/lib/google-drive';
+import { analyzeAndCategorize, runTier1, runTier2, AIAnalysisResult, Tier1Result, Tier2Result, smartCategorize } from '@/lib/invoice-extractor';
+import { moveFileToFolder, FOLDERS } from '@/lib/google-drive';
 import { supabase } from '@/lib/supabase';
 
 // File interface for batch processing
@@ -159,6 +160,7 @@ export async function analyzeUploadedFile(
 /**
  * PHASE 2: EXECUTE
  * Triggered ONLY when Mary clicks "Confirm"
+ * Moves file from Unprocessed Files → All Files/{smart category path}
  */
 export async function confirmAndExecute(documentId: string) {
   console.log(`🚀 Confirming document: ${documentId}`);
@@ -181,12 +183,11 @@ export async function confirmAndExecute(documentId: string) {
   const analysis = doc.metadata as AIAnalysisResult;
 
   try {
-    // Move file in Drive
-    // Uses nested path: "Invoices/{category}" for clean organization
+    // Move file in Drive using smart category path
+    // e.g. "All Files/Property Management/Tennessee/Repairs/Invoices"
     try {
-      // Put everything under "Invoices" folder, then the specific category
-      // e.g. "Invoices/Property Invoices" or "Invoices/Utility Invoices"
-      const targetFolder = `Invoices/${analysis.filingCategory}`;
+      const targetFolder = analysis.smartCategory?.folderPath 
+        || `${FOLDERS.ALL_FILES}/${analysis.filingCategory}`;
       await moveFileToFolder(doc.drive_id, targetFolder);
       console.log(`📁 Moved file to ${targetFolder}`);
     } catch (driveError) {
