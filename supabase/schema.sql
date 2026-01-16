@@ -71,3 +71,39 @@ DO $$ BEGIN
 EXCEPTION
   WHEN duplicate_table THEN null;
 END $$;
+
+-- 7. RAG Search Function for semantic document search
+CREATE OR REPLACE FUNCTION match_documents (
+  query_embedding vector(1536),
+  match_count int DEFAULT 5,
+  filter jsonb DEFAULT '{}'
+)
+RETURNS TABLE (
+  id uuid,
+  drive_id text,
+  content text,
+  category text,
+  metadata jsonb,
+  status document_status,
+  similarity float
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  RETURN QUERY
+  SELECT
+    d.id,
+    d.drive_id,
+    d.content,
+    d.category,
+    d.metadata,
+    d.status,
+    1 - (d.embedding <=> query_embedding) AS similarity
+  FROM documents d
+  WHERE d.embedding IS NOT NULL
+    AND (filter->>'status' IS NULL OR d.status::text = filter->>'status')
+    AND (filter->>'category' IS NULL OR d.category = filter->>'category')
+  ORDER BY d.embedding <=> query_embedding
+  LIMIT match_count;
+END;
+$$;
